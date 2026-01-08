@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>โชกะควิซ - ระบบ Cloud</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global export for Babel
+        window.FirebaseLib = { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, collection, addDoc, onSnapshot, query, getDocs };
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;700&display=swap');
+        body { font-family: 'Kanit', sans-serif; background-color: #fdf2f2; }
+        .animate-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        const myFirebaseConfig = {
+            apiKey: "AIzaSyASqWMLlwbRxkT7EqzRfMS8W2iEjde2_os",
+            authDomain: "yuta-3dace.firebaseapp.com",
+            projectId: "yuta-3dace",
+            storageBucket: "yuta-3dace.firebasestorage.app",
+            messagingSenderId: "1025802120464",
+            appId: "1:1025802120464:web:1d0c9e048b37293eb38995",
+            measurementId: "G-FERC8RZ3LC"
+        };
+
+        const App = () => {
+            const [view, setView] = useState('welcome');
+            const [user, setUser] = useState(null);
+            const [playerName, setPlayerName] = useState('');
+            const [currentQuestion, setCurrentQuestion] = useState(0);
+            const [score, setScore] = useState(0);
+            const [isReady, setIsReady] = useState(false);
+            const [db, setDb] = useState(null);
+            const [error, setError] = useState(null);
+            const [leaderboard, setLeaderboard] = useState([]);
+
+            const Icon = ({ name }) => {
+                const icons = {
+                    Ghost: <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z" />,
+                    Trophy: <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z" />,
+                    Alert: <path d="M12 8v4m0 4h.01M22 12c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2s10 4.477 10 10z" />,
+                    Crown: <path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14" />
+                };
+                return (
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        {icons[name]}
+                    </svg>
+                );
+            };
+
+            const questions = [
+                { q: "เจ้าของเว็บไซต์นี้ชื่อจริงว่าอะไร?", a: "ดอกไม้สีแดง โชกะ", options: ["ดอกไม้สีแดง โชกะ", "กุหลาบขาว โชกะ", "ซากุระแดง โชกะ"] },
+                { q: "อายุของโชกะคือเท่าไหร่?", a: "1500 ปี", options: ["18 ปี", "500 ปี", "1500 ปี"] },
+                { q: "โชกะเป็นเผ่าพันธุ์อะไร?", a: "จิ้งจอก", options: ["มนุษย์", "จิ้งจอก", "แวมไพร์"] },
+                { q: "โชกะมีอาชีพอะไร?", a: "ทหารรับจ้าง (ทำงานคนเดียว)", options: ["พนักงานออฟฟิศ", "ทหารรับจ้าง (ทำงานคนเดียว)", "แม่ค้าออนไลน์"] },
+                { q: "สถานะทางสังคมของโชกะเป็นอย่างไร?", a: "เพื่อนน้อย", options: ["เพื่อนเยอะมาก", "เพื่อนน้อย", "เน็ตไอดอลชื่อดัง"] }
+            ];
+
+            useEffect(() => {
+                const initFirebase = async () => {
+                    if (!window.FirebaseLib) return;
+                    const { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, collection, onSnapshot, query } = window.FirebaseLib;
+                    
+                    try {
+                        const app = initializeApp(myFirebaseConfig);
+                        const auth = getAuth(app);
+                        const firestore = getFirestore(app);
+                        setDb(firestore);
+
+                        await signInAnonymously(auth);
+
+                        onAuthStateChanged(auth, (u) => {
+                            if (u) {
+                                setUser(u);
+                                setIsReady(true);
+                                
+                                // ปรับการดึงข้อมูล: ดึงทั้งหมดแล้วมาเรียงใน JS แทน เพื่อเลี่ยงปัญหาเรื่อง Index ใน Firebase
+                                const q = query(collection(firestore, "quiz_results"));
+                                onSnapshot(q, (snapshot) => {
+                                    const scores = snapshot.docs.map(doc => doc.data());
+                                    // เรียงจากคะแนนมากไปน้อย และเอาแค่ 5 คนแรก
+                                    const sorted = scores.sort((a, b) => b.score - a.score).slice(0, 5);
+                                    setLeaderboard(sorted);
+                                }, (err) => {
+                                    console.error("Leaderboard Error:", err);
+                                });
+                            }
+                        });
+                    } catch (e) {
+                        setError(e.message);
+                    }
+                };
+                initFirebase();
+            }, []);
+
+            const handleFinish = async (finalScore) => {
+                if (!db) return;
+                const { collection, addDoc } = window.FirebaseLib;
+                try {
+                    await addDoc(collection(db, "quiz_results"), {
+                        name: playerName.trim() || "Guest",
+                        score: finalScore,
+                        total: questions.length,
+                        timestamp: new Date().toISOString(),
+                        uid: user ? user.uid : "unknown"
+                    });
+                    setView('result');
+                } catch (e) {
+                    console.error("Save Error:", e);
+                    alert("บันทึกไม่สำเร็จ! ตรวจสอบว่าเปิดใช้งาน Firestore แล้วหรือยัง?");
+                    setView('result'); 
+                }
+            };
+
+            if (error) return (
+                <div className="min-h-screen flex items-center justify-center bg-red-50 p-6 text-center">
+                    <div className="bg-white p-8 rounded-3xl shadow-xl border border-red-100">
+                        <div className="text-red-500 flex justify-center mb-4"><Icon name="Alert" /></div>
+                        <h2 className="text-xl font-black mb-2 tracking-tighter">ระบบขัดข้อง</h2>
+                        <p className="text-slate-500 text-sm mb-6 leading-relaxed">{error}</p>
+                        <button onClick={() => window.location.reload()} className="w-full bg-red-500 text-white py-4 rounded-2xl font-bold shadow-lg">ลองใหม่อีกครั้ง</button>
+                    </div>
+                </div>
+            );
+
+            if (!isReady) return (
+                <div className="min-h-screen flex flex-col items-center justify-center bg-[#fdf2f2]">
+                    <div className="w-14 h-14 border-[5px] border-red-500 border-t-transparent rounded-full animate-spin mb-6"></div>
+                    <h2 className="text-red-500 font-black animate-pulse tracking-widest uppercase text-sm">Initializing Cloud...</h2>
+                </div>
+            );
+
+            return (
+                <div className="max-w-md mx-auto p-6 min-h-screen flex items-center">
+                    {view === 'welcome' && (
+                        <div className="bg-white w-full rounded-[3rem] p-10 shadow-2xl text-center animate-in border border-red-50">
+                            <div className="text-red-500 flex justify-center mb-6 drop-shadow-sm"><Icon name="Ghost" /></div>
+                            <h1 className="text-4xl font-black mb-2 text-slate-800 tracking-tighter italic">โชกะควิซ</h1>
+                            <p className="text-slate-400 text-[10px] font-bold mb-10 uppercase tracking-[0.4em]">Cloud Database V2</p>
+                            
+                            <input 
+                                type="text" 
+                                placeholder="ชื่อของคุณ" 
+                                className="w-full p-6 bg-slate-50 border-2 border-slate-50 focus:border-red-200 outline-none rounded-2xl mb-5 text-center font-bold text-slate-700 transition-all placeholder:text-slate-300"
+                                value={playerName}
+                                onChange={(e) => setPlayerName(e.target.value)}
+                            />
+                            
+                            <button 
+                                disabled={!playerName.trim()}
+                                onClick={() => setView('quiz')}
+                                className="w-full bg-red-500 text-white py-6 rounded-2xl font-black shadow-xl shadow-red-100 hover:bg-red-600 active:scale-95 transition-all disabled:bg-slate-100 disabled:shadow-none mb-8"
+                            >
+                                เริ่มควิซเลย!
+                            </button>
+
+                            {leaderboard.length > 0 && (
+                                <div className="mt-4 pt-8 border-t-2 border-slate-50 text-left">
+                                    <div className="flex items-center gap-2 mb-5 text-red-500 bg-red-50 w-fit px-3 py-1 rounded-full">
+                                        <Icon name="Crown" />
+                                        <span className="text-[10px] font-black uppercase tracking-widest">Top Scores</span>
+                                    </div>
+                                    <div className="space-y-3">
+                                        {leaderboard.map((item, idx) => (
+                                            <div key={idx} className="flex justify-between items-center bg-slate-50/50 p-4 rounded-2xl border border-white hover:bg-white hover:shadow-sm transition-all">
+                                                <div className="flex items-center gap-4">
+                                                    <span className={`text-xs font-black ${idx === 0 ? 'text-yellow-500' : 'text-slate-300'}`}>0{idx + 1}</span>
+                                                    <span className="text-sm font-bold text-slate-700 truncate max-w-[140px]">{item.name}</span>
+                                                </div>
+                                                <span className="text-sm font-black text-red-500 tabular-nums bg-white px-3 py-1 rounded-lg shadow-sm border border-red-50">{item.score}/5</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {view === 'quiz' && (
+                        <div className="bg-white w-full rounded-[3rem] p-10 shadow-2xl animate-in border border-red-50">
+                            <div className="mb-10 flex justify-between items-center">
+                                <span className="text-[10px] font-black text-red-400 uppercase tracking-widest bg-red-50 px-3 py-1 rounded-full">ข้อ {currentQuestion + 1} / {questions.length}</span>
+                                <div className="h-2 w-24 bg-slate-100 rounded-full overflow-hidden">
+                                    <div className="h-full bg-red-500 transition-all duration-500 ease-out" style={{width: `${((currentQuestion + 1) / questions.length) * 100}%`}}></div>
+                                </div>
+                            </div>
+                            <h2 className="text-2xl font-black mb-12 text-slate-800 leading-tight tracking-tight min-h-[4rem]">{questions[currentQuestion].q}</h2>
+                            <div className="grid gap-4">
+                                {questions[currentQuestion].options.map((opt, i) => (
+                                    <button 
+                                        key={i} 
+                                        onClick={() => {
+                                            const newScore = opt === questions[currentQuestion].a ? score + 1 : score;
+                                            setScore(newScore);
+                                            if (currentQuestion + 1 < questions.length) {
+                                                setCurrentQuestion(currentQuestion + 1);
+                                            } else {
+                                                handleFinish(newScore);
+                                            }
+                                        }}
+                                        className="p-6 border-2 border-slate-50 bg-slate-50 hover:border-red-500 hover:bg-red-500 hover:text-white rounded-[1.5rem] font-bold text-slate-600 text-left transition-all active:scale-[0.97] hover:shadow-lg hover:shadow-red-100"
+                                    >
+                                        {opt}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {view === 'result' && (
+                        <div className="bg-white w-full rounded-[3rem] p-12 shadow-2xl text-center animate-in border border-red-50">
+                            <div className="text-yellow-400 flex justify-center mb-6 scale-150 drop-shadow-md"><Icon name="Trophy" /></div>
+                            <h2 className="text-3xl font-black text-slate-800 mb-2 tracking-tighter italic">เก่งมาก! {playerName}</h2>
+                            <p className="text-slate-400 text-[10px] font-bold mb-10 uppercase tracking-[0.2em]">Data Synchronized to Cloud</p>
+                            <div className="bg-red-50 rounded-[2.5rem] p-12 mb-10 border border-red-100 shadow-inner group">
+                                <div className="text-[7rem] font-black text-red-500 mb-2 leading-none group-hover:scale-110 transition-transform">{score}</div>
+                                <div className="text-red-300 font-bold text-xs uppercase tracking-[0.3em]">Points Earned</div>
+                            </div>
+                            <button 
+                                onClick={() => window.location.reload()} 
+                                className="w-full bg-slate-900 text-white py-6 rounded-2xl font-black shadow-xl hover:bg-black transition-all active:scale-95 shadow-slate-200 uppercase tracking-widest text-xs"
+                            >
+                                Play Again
+                            </button>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
